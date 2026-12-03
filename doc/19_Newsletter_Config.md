@@ -63,6 +63,10 @@ This simple framework allows you to create a hassle free subscribe/confirm/unsub
 
 For example, `\NewsletterController`: `src/Controllers/NewsletterController.php`
 
+> **Note:** `subscribe()` only applies the data fields of the newsletter class (including localized fields)
+> plus `parentId`. All other keys (e.g. `id`, `published`, `properties`) are ignored, and the confirmation
+> flag (`newsletterConfirmed`) can only be set through `confirm()`. Set additional values on the returned object.
+
 ```php
 <?php
 
