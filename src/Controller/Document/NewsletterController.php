@@ -33,6 +33,7 @@ use Pimcore\Model\Tool\TmpStore;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Routing\Annotation\Route;
 
@@ -147,6 +148,7 @@ class NewsletterController extends DocumentControllerBase
     public function checksqlAction(Request $request): JsonResponse
     {
         $this->checkPermission('newsletters');
+        $this->denySqlFilterForNonAdmin($request->request->getString('objectFilterSQL'));
 
         $count = 0;
         $success = false;
@@ -297,10 +299,13 @@ class NewsletterController extends DocumentControllerBase
             throw new RuntimeException('Newsletter sending already in progress, need to finish first.');
         }
 
+        $adapterParams = json_decode($request->request->getString('adapterParams'), true);
+        $this->denyAdapterSqlFilterForNonAdmin($adapterParams);
+
         TmpStore::add($document->getTmpStoreId(), [
             'documentId' => $document->getId(),
             'addressSourceAdapterName' => $request->request->getString('addressAdapterName'),
-            'adapterParams' => json_decode($request->request->getString('adapterParams'), true),
+            'adapterParams' => $adapterParams,
             'inProgress' => false,
             'progress' => 0,
         ], 'newsletter');
@@ -321,6 +326,7 @@ class NewsletterController extends DocumentControllerBase
 
         $addressSourceAdapterName = $request->request->getString('addressAdapterName');
         $adapterParams = json_decode($request->request->getString('adapterParams'), true);
+        $this->denyAdapterSqlFilterForNonAdmin($adapterParams);
         $serviceLocator = \Pimcore::getContainer()->get('pimcore_newsletter.address_source_adapter.factories');
 
         if (!$serviceLocator->has($addressSourceAdapterName)) {
@@ -354,6 +360,7 @@ class NewsletterController extends DocumentControllerBase
         }
         $addressSourceAdapterName = $request->request->getString('addressAdapterName');
         $adapterParams = json_decode($request->request->getString('adapterParams'), true);
+        $this->denyAdapterSqlFilterForNonAdmin($adapterParams);
         $testMailAddress = $request->request->getString('testMailAddress');
 
         if (empty($testMailAddress)) {
@@ -392,5 +399,44 @@ class NewsletterController extends DocumentControllerBase
         }
 
         return $this->adminJson(['success' => true]);
+    }
+
+    /**
+     * SQL filters are restricted to administrators.
+     *
+     * @throws AccessDeniedHttpException
+     */
+    private function denySqlFilterForNonAdmin(string $filter): void
+    {
+        if ($filter) {
+            $this->denyNonAdmin();
+        }
+    }
+
+    /**
+     * @throws AccessDeniedHttpException
+     */
+    private function denyNonAdmin(): void
+    {
+        $user = $this->getAdminUser();
+        if ($user === null || !$user->isAdmin()) {
+            throw new AccessDeniedHttpException('SQL filters may only be used by administrators.');
+        }
+    }
+
+    /**
+     * @throws AccessDeniedHttpException
+     */
+    private function denyAdapterSqlFilterForNonAdmin(mixed $adapterParams): void
+    {
+        if (!is_array($adapterParams)) {
+            return;
+        }
+
+        foreach (['condition', 'objectFilterSQL'] as $key) {
+            if ((bool) ($adapterParams[$key] ?? null)) {
+                $this->denyNonAdmin();
+            }
+        }
     }
 }
