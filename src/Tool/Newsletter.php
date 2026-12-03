@@ -18,12 +18,15 @@ use InvalidArgumentException;
 use Pimcore;
 use Pimcore\Bundle\NewsletterBundle\Document\Newsletter\SendingParamContainer;
 use Pimcore\Bundle\NewsletterBundle\Event\DocumentEvents;
+use Pimcore\Bundle\NewsletterBundle\Model\DataObject\ClassDefinition\Data\NewsletterConfirmed;
 use Pimcore\Bundle\NewsletterBundle\Model\Document\Newsletter as NewsletterDocument;
 use Pimcore\File;
 use Pimcore\Logger;
 use Pimcore\Mail;
 use Pimcore\Model;
 use Pimcore\Model\DataObject;
+use Pimcore\Model\DataObject\ClassDefinition\Data as ClassDefinitionData;
+use Pimcore\Model\DataObject\ClassDefinition\Data\Localizedfields;
 use Pimcore\Model\Document\Email;
 use Pimcore\Tool;
 use Pimcore\Tool\DomCrawler;
@@ -221,10 +224,68 @@ class Newsletter
     }
 
     /**
+     * Restricts the subscribe parameters to the data fields of the newsletter class (including localized fields)
+     * plus "parentId". Keys are matched case-insensitively and mapped onto the canonical field name.
+     * The confirmation field and all element-level settings (id, properties, type, published, ...) are dropped;
+     * the confirmation flag can only be set through confirm().
+     */
+    protected function filterSubscribeParams(array $params): array
+    {
+        $allowed = ['parentid' => 'parentId'];
+        $blocked = ['newsletterconfirmed' => true, 'localizedfields' => true];
+
+        foreach ($this->getClass()->getFieldDefinitions() as $name => $fieldDefinition) {
+            if ($fieldDefinition instanceof Localizedfields) {
+                foreach ($fieldDefinition->getFieldDefinitions() as $childName => $childDefinition) {
+                    $this->addAllowedSubscribeField($allowed, $blocked, (string) $childName, $childDefinition);
+                }
+
+                continue;
+            }
+
+            $this->addAllowedSubscribeField($allowed, $blocked, (string) $name, $fieldDefinition);
+        }
+
+        $filtered = [];
+        foreach ($params as $key => $value) {
+            $lowerKey = strtolower((string) $key);
+            if (isset($blocked[$lowerKey]) || !isset($allowed[$lowerKey])) {
+                continue;
+            }
+
+            $filtered[$allowed[$lowerKey]] = $value;
+        }
+
+        return $filtered;
+    }
+
+    /**
+     * @param array<string, string> $allowed
+     * @param array<string, bool> $blocked
+     */
+    private function addAllowedSubscribeField(
+        array &$allowed,
+        array &$blocked,
+        string $name,
+        ClassDefinitionData $fieldDefinition
+    ): void {
+        $lowerName = strtolower($name);
+        if ($fieldDefinition instanceof NewsletterConfirmed) {
+            $blocked[$lowerName] = true;
+
+            return;
+        }
+
+        $allowed[$lowerName] = $name;
+    }
+
+    /**
      * @throws Exception
      */
     public function subscribe(array $params): DataObject\Concrete
     {
+        $params = $this->filterSubscribeParams($params);
+
         $onlyCreateVersion = false;
         $className = $this->getClassName();
         /** @var DataObject\Concrete $object */
