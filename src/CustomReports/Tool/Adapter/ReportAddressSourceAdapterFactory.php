@@ -37,6 +37,9 @@ final class ReportAddressSourceAdapterFactory implements AddressSourceAdapterFac
     public function create(array $params): ReportAdapter|AddressSourceAdapterInterface
     {
         $config = Config::getByName($params['reportId']);
+        if (!$config instanceof Config) {
+            throw new \RuntimeException(sprintf('Could not find Custom Report %s', (string) ($params['reportId'] ?? '')));
+        }
         $configuration = $config->getDataSourceConfig();
 
         $reportAdapterType = $configuration->type;
