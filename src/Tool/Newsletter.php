@@ -324,14 +324,7 @@ class Newsletter
             $object->save();
         }
 
-        // generate token
-        $token = base64_encode(json_encode([
-            'salt' => md5(microtime()),
-            'email' => $object->getEmail(),
-            'id' => $object->getId(),
-        ]));
-        $token = str_replace('=', '~', $token); // base64 can contain = which isn't safe in URL's
-        $object->setProperty('token', 'text', $token);
+        $object->setProperty('token', 'text', $this->generateToken($object));
 
         if (!$onlyCreateVersion) {
             $object->save();
@@ -342,6 +335,20 @@ class Newsletter
         $this->addNoteOnObject($object, 'subscribe');
 
         return $object;
+    }
+
+    /**
+     * @throws Exception
+     */
+    private function generateToken(DataObject\Concrete $object): string
+    {
+        $token = base64_encode(json_encode([
+            'salt' => bin2hex(random_bytes(32)),
+            'email' => $object->getEmail(),
+            'id' => $object->getId(),
+        ]));
+
+        return str_replace('=', '~', $token); // base64 can contain = which isn't safe in URL's
     }
 
     /**
@@ -388,14 +395,27 @@ class Newsletter
         $originalToken = $token;
         $token = str_replace('~', '=', $token); // base64 can contain = which isn't safe in URL's
 
-        $data = json_decode(base64_decode($token), true);
+        $decoded = base64_decode($token, true);
+        if ($decoded === false) {
+            return null;
+        }
 
-        if ($data && $object = DataObject\Concrete::getById($data['id'])) {
+        $data = json_decode($decoded, true);
+        if (!is_array($data) || !isset($data['id'], $data['email']) || !is_numeric($data['id'])) {
+            return null;
+        }
+
+        $object = DataObject\Concrete::getById((int) $data['id']);
+        if ($object instanceof DataObject\Concrete) {
             if ($version = $object->getLatestVersion()) {
                 $object = $version->getData();
             }
 
-            if ($object->getProperty('token') === $originalToken && $object->getEmail() === $data['email']) {
+            $storedToken = $object->getProperty('token');
+            if (is_string($storedToken)
+                && hash_equals($storedToken, $originalToken)
+                && $object->getEmail() === $data['email']
+            ) {
                 return $object;
             }
         }
