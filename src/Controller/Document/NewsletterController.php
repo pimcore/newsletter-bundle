@@ -337,6 +337,12 @@ class NewsletterController extends DocumentControllerBase
     {
         $this->checkPermission('newsletters');
 
+        $document = Newsletter::getById($request->request->getInt('id'));
+        if (!$document) {
+            throw $this->createNotFoundException('Newsletter not found');
+        }
+        $this->denyDocumentAccess($document, 'view');
+
         $addressSourceAdapterName = $request->request->getString('addressAdapterName');
         $adapterParams = json_decode($request->request->getString('adapterParams'), true);
         $this->denyAdapterSqlFilterForNonAdmin($adapterParams);
