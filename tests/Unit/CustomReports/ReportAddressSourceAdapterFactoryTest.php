@@ -6,7 +6,7 @@ namespace Pimcore\Bundle\NewsletterBundle\Tests\Unit\CustomReports;
 
 use Codeception\Test\Unit;
 use Pimcore\Bundle\NewsletterBundle\CustomReports\Tool\Adapter\ReportAddressSourceAdapterFactory;
-use RuntimeException;
+use InvalidArgumentException;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 
 class ReportAddressSourceAdapterFactoryTest extends Unit
@@ -18,13 +18,13 @@ class ReportAddressSourceAdapterFactoryTest extends Unit
 
     public function testMissingReportIdThrowsControlledException(): void
     {
-        $this->expectException(RuntimeException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->createFactory()->create(['emailFieldName' => 'email']);
     }
 
     public function testNonStringReportIdThrowsControlledException(): void
     {
-        $this->expectException(RuntimeException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->createFactory()->create(['reportId' => ['x'], 'emailFieldName' => 'email']);
     }
 }
