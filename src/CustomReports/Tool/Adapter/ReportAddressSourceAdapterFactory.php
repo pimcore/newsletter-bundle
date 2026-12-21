@@ -36,7 +36,20 @@ final class ReportAddressSourceAdapterFactory implements AddressSourceAdapterFac
 
     public function create(array $params): ReportAdapter|AddressSourceAdapterInterface
     {
-        $config = Config::getByName($params['reportId']);
+        $reportId = $params['reportId'] ?? null;
+        if (!is_string($reportId) || $reportId === '') {
+            throw new \InvalidArgumentException('Parameter "reportId" must be a non-empty string.');
+        }
+
+        $emailFieldName = $params['emailFieldName'] ?? null;
+        if (!is_string($emailFieldName) || $emailFieldName === '') {
+            throw new \InvalidArgumentException('Parameter "emailFieldName" must be a non-empty string.');
+        }
+
+        $config = Config::getByName($reportId);
+        if (!$config instanceof Config) {
+            throw new \RuntimeException(sprintf('Could not find Custom Report %s', $reportId));
+        }
         $configuration = $config->getDataSourceConfig();
 
         $reportAdapterType = $configuration->type;
@@ -49,6 +62,6 @@ final class ReportAddressSourceAdapterFactory implements AddressSourceAdapterFac
         $adapterFactory = $this->reportAdapterServiceLocator->get($reportAdapterType);
         $adapter = $adapterFactory->create($configuration, $config);
 
-        return new ReportAdapter($params['emailFieldName'], $adapter);
+        return new ReportAdapter($emailFieldName, $adapter);
     }
 }

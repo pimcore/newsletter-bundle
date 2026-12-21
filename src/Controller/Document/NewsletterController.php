@@ -30,6 +30,7 @@ use Pimcore\Model\DataObject\ClassDefinition\Listing;
 use Pimcore\Model\Document;
 use Pimcore\Model\Element;
 use Pimcore\Model\Tool\TmpStore;
+use Pimcore\Model\User;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -212,6 +213,7 @@ class NewsletterController extends DocumentControllerBase
     public function getAvailableReportsAction(Request $request): JsonResponse
     {
         $this->checkPermission('newsletters');
+        $this->checkPermission('reports');
 
         $task = $request->query->getString('task');
 
@@ -220,6 +222,10 @@ class NewsletterController extends DocumentControllerBase
 
             $availableReports = [];
             foreach ($reportList as $report) {
+                $reportConfig = Config::getByName((string) $report['id']);
+                if (!$reportConfig instanceof Config || !$this->isReportAllowedForUser($reportConfig)) {
+                    continue;
+                }
                 $availableReports[] = ['id' => $report['id'], 'text' => $report['text']];
             }
 
@@ -229,6 +235,9 @@ class NewsletterController extends DocumentControllerBase
         if ($task === 'fieldNames') {
             $reportId = $request->query->getString('reportId');
             $report = Config::getByName($reportId);
+            if ($report !== null && !$this->isReportAllowedForUser($report)) {
+                throw new AccessDeniedHttpException('Access to the custom report is not allowed.');
+            }
             $columnConfiguration = $report !== null ? $report->getColumnConfiguration() : [];
 
             $availableColumns = [];
@@ -255,6 +264,7 @@ class NewsletterController extends DocumentControllerBase
         if (!$document) {
             throw $this->createNotFoundException('Newsletter not found');
         }
+        $this->denyDocumentAccess($document, 'view');
         $data = TmpStore::get($document->getTmpStoreId());
 
         return $this->adminJson([
@@ -274,6 +284,7 @@ class NewsletterController extends DocumentControllerBase
         if (!$document) {
             throw $this->createNotFoundException('Newsletter not found');
         }
+        $this->denyDocumentAccess($document, 'publish');
         TmpStore::delete($document->getTmpStoreId());
 
         return $this->adminJson([
@@ -294,6 +305,7 @@ class NewsletterController extends DocumentControllerBase
         if (!$document) {
             throw $this->createNotFoundException('Newsletter not found');
         }
+        $this->denyDocumentAccess($document, 'publish');
 
         if (TmpStore::get($document->getTmpStoreId())) {
             throw new RuntimeException('Newsletter sending already in progress, need to finish first.');
@@ -301,6 +313,7 @@ class NewsletterController extends DocumentControllerBase
 
         $adapterParams = json_decode($request->request->getString('adapterParams'), true);
         $this->denyAdapterSqlFilterForNonAdmin($adapterParams);
+        $this->denyReportAccess($request->request->getString('addressAdapterName'), $adapterParams);
 
         TmpStore::add($document->getTmpStoreId(), [
             'documentId' => $document->getId(),
@@ -324,9 +337,16 @@ class NewsletterController extends DocumentControllerBase
     {
         $this->checkPermission('newsletters');
 
+        $document = Newsletter::getById($request->request->getInt('id'));
+        if (!$document) {
+            throw $this->createNotFoundException('Newsletter not found');
+        }
+        $this->denyDocumentAccess($document, 'view');
+
         $addressSourceAdapterName = $request->request->getString('addressAdapterName');
         $adapterParams = json_decode($request->request->getString('adapterParams'), true);
         $this->denyAdapterSqlFilterForNonAdmin($adapterParams);
+        $this->denyReportAccess($addressSourceAdapterName, $adapterParams);
         $serviceLocator = \Pimcore::getContainer()->get('pimcore_newsletter.address_source_adapter.factories');
 
         if (!$serviceLocator->has($addressSourceAdapterName)) {
@@ -358,9 +378,11 @@ class NewsletterController extends DocumentControllerBase
         if (!$document) {
             throw $this->createNotFoundException('Newsletter not found');
         }
+        $this->denyDocumentAccess($document, 'view');
         $addressSourceAdapterName = $request->request->getString('addressAdapterName');
         $adapterParams = json_decode($request->request->getString('adapterParams'), true);
         $this->denyAdapterSqlFilterForNonAdmin($adapterParams);
+        $this->denyReportAccess($addressSourceAdapterName, $adapterParams);
         $testMailAddress = $request->request->getString('testMailAddress');
 
         if (empty($testMailAddress)) {
@@ -438,5 +460,64 @@ class NewsletterController extends DocumentControllerBase
                 $this->denyNonAdmin();
             }
         }
+    }
+
+    /**
+     * @throws AccessDeniedHttpException
+     */
+    private function denyDocumentAccess(Newsletter $document, string $permission): void
+    {
+        if (!$document->isAllowed($permission)) {
+            throw new AccessDeniedHttpException(
+                sprintf('Missing permission "%s" on newsletter document %d.', $permission, (int) $document->getId())
+            );
+        }
+    }
+
+    /**
+     * Custom reports used as address source require the `reports` permission
+     * and the report has to be shared with the current user.
+     *
+     * @throws AccessDeniedHttpException
+     */
+    private function denyReportAccess(string $addressSourceAdapterName, mixed $adapterParams): void
+    {
+        $hasReportId = is_array($adapterParams) && array_key_exists('reportId', $adapterParams);
+        if ($addressSourceAdapterName !== 'reportAdapter' && !$hasReportId) {
+            return;
+        }
+
+        $this->checkPermission('reports');
+
+        $reportId = $hasReportId ? $adapterParams['reportId'] : null;
+        if (!is_string($reportId) || $reportId === '') {
+            throw new AccessDeniedHttpException('Access to the custom report is not allowed.');
+        }
+
+        $report = Config::getByName($reportId);
+        if (!$report instanceof Config || !$this->isReportAllowedForUser($report)) {
+            throw new AccessDeniedHttpException('Access to the custom report is not allowed.');
+        }
+    }
+
+    private function isReportAllowedForUser(Config $report): bool
+    {
+        $user = $this->getAdminUser();
+        if (!$user instanceof User) {
+            return false;
+        }
+
+        if ($user->isAdmin() || $report->getShareGlobally()) {
+            return true;
+        }
+
+        $sharedUserIds = array_map('intval', $report->getSharedUserIds());
+        if (in_array((int) $user->getId(), $sharedUserIds, true)) {
+            return true;
+        }
+
+        $sharedRoleIds = array_map('intval', $report->getSharedRoleIds());
+
+        return array_intersect(array_map('intval', $user->getRoles()), $sharedRoleIds) !== [];
     }
 }
