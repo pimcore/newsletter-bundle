@@ -488,17 +488,8 @@ class NewsletterController extends DocumentControllerBase
             return false;
         }
 
-        if ($user->isAdmin() || $report->getShareGlobally()) {
-            return true;
-        }
-
-        $sharedUserIds = array_map('intval', $report->getSharedUserIds());
-        if (in_array((int) $user->getId(), $sharedUserIds, true)) {
-            return true;
-        }
-
-        $sharedRoleIds = array_map('intval', $report->getSharedRoleIds());
-
-        return array_intersect(array_map('intval', $user->getRoles()), $sharedRoleIds) !== [];
+        // The custom reports bundle's own rule: admins, globally shared reports, users with `reports_config`,
+        // and users or roles the report is shared with.
+        return $report->isUserAllowed($user);
     }
 }
